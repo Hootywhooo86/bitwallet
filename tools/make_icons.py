@@ -1,27 +1,24 @@
-"""Builds the Android launcher icons and splash screens from a 16x16 pixel glyph.
-Run from the repo root: python3 tools/make_icons.py"""
-import glob, os
+"""Builds the Android launcher icons, splash screens and web icon from one of the sprites in
+app/art.js. Run from the repo root: python3 tools/make_icons.py"""
+import glob, os, re
 from PIL import Image
 
-GLYPH = [
-    '................',
-    '................',
-    '..############..',
-    '.#gggggggggggg#.',
-    '.#gggggggggggg#.',
-    '.#kkkkkkkkkkkk#.',
-    '.#kkkkkkkkkkkk#.',
-    '.#gggggggggggg#.',
-    '.#gyyygggggggg#.',
-    '.#gyyygggggggg#.',
-    '.#ggggggggwgwg#.',
-    '.#gggggggggggg#.',
-    '..############..',
-    '................',
-    '................',
-    '................',
-]
-COLOURS = {'#': (21, 128, 61, 255), 'g': (74, 222, 128, 255), 'k': (11, 11, 22, 255), 'y': (250, 204, 21, 255), 'w': (244, 241, 255, 255)}
+SPRITE, ACCENT, SECOND, THIRD = 'card', '#4ade80', '#ff9f1c', '#facc15'  # sprite name, then the app's default theme colours
+
+ART = open('app/art.js').read()
+rows = re.search(r"\n    " + SPRITE + r": `\n(.*?)`", ART, re.S).group(1).split('\n')
+GLYPH = [r.ljust(16, '.') for r in rows + [''] * (16 - len(rows))]
+
+def hexed(h): return tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+def ink(css):  # the few CSS colour forms art.js uses
+    named = {'accent': ACCENT, 'second': SECOND, 'third': THIRD, 'lcd': '#b8c99a', 'lcd-ink': '#1e2a12'}
+    m = re.match(r"color-mix\(in srgb,var\(--(\w+)\) (\d+)%,(#\w+)\)", css)
+    if m:
+        a, t, b = hexed(named[m[1]]), int(m[2]) / 100, hexed(m[3] if len(m[3]) == 7 else '#' + ''.join(c * 2 for c in m[3][1:]))
+        return tuple(round(x * t + y * (1 - t)) for x, y in zip(a, b)) + (255,)
+    m = re.match(r"var\(--([\w-]+)\)", css)
+    return hexed(named[m[1]] if m else css) + (255,)
+COLOURS = {k: ink(c) for k, c in re.findall(r"(\w): '([^']+)'", ART[ART.index('const INKS'):ART.index('const ICONS')])}
 
 RES = 'android/app/src/main/res'
 BG = (11, 11, 22, 255)
@@ -61,4 +58,14 @@ for p in glob.glob(f'{RES}/drawable*/splash.png'):
 bgxml = f'{RES}/values/ic_launcher_background.xml'
 if os.path.exists(bgxml):
     open(bgxml, 'w').write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0B0B16</color>\n</resources>\n')
+# Web icon: one rect per run of same-coloured pixels.
+rects = []
+for y, row in enumerate(GLYPH):
+    x = 0
+    while x < 16:
+        n = 1
+        while x + n < 16 and row[x + n] == row[x]: n += 1
+        if row[x] in COLOURS: rects.append('<rect x="%d" y="%d" width="%d" height="1" fill="#%02x%02x%02x"/>' % (x + 4, y + 4, n, *COLOURS[row[x]][:3]))
+        x += n
+open('app/icon.svg', 'w').write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" shape-rendering="crispEdges"><rect width="24" height="24" fill="#0b0b16"/>' + ''.join(rects) + '</svg>\n')
 print('icons ok')
